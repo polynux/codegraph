@@ -220,6 +220,18 @@ describe('a method that is named or handed on', () => {
   });
 });
 
+describe('an overridden method', () => {
+  it('is joined to its overrides, and an engine callback is not', async () => {
+    const { graph } = await index({
+      'enemy.gd': 'class_name Enemy\nextends Node\nfunc _ready():\n\tpass\nfunc hurt():\n\tpass\nstatic func make():\n\tpass',
+      'boss.gd': 'class_name Boss\nextends Enemy\nfunc _ready():\n\tpass\nfunc hurt():\n\tpass\nstatic func make():\n\tpass',
+    });
+    expect(reached(graph, 'enemy.gd:hurt')).toEqual(['boss.gd:hurt']);
+    expect(reached(graph, 'enemy.gd:_ready')).toEqual([]);
+    expect(reached(graph, 'enemy.gd:make')).toEqual(['boss.gd:make']);
+  });
+});
+
 describe('a sync follows what a type path reads', () => {
   it.each([
     ['the return type of a method', { 'shop.gd': GAME['shop.gd'].replace('best() -> Gun', 'best() -> Decoy') }, ['decoy.gd:fire', 'shop.gd:best']],
