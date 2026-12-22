@@ -94,8 +94,45 @@ describe('a receiver reached through declared types', () => {
     ['an untyped parameter', ['flag.fire()'], []],
     ['a field the class has not', ['shop.missing.fire()'], []],
     ['an engine type', ['node.fire()'], []],
+    ['a variable without a type that gets another value', ['var it = shop.best()', 'it = Decoy.new()', 'it.fire()'], ['shop.gd:best']],
   ])('has no edge from %s', async (_, body, expected) => {
     expect(await run(body)).toEqual(expected);
+  });
+
+  it('reads a field without a type by its value while the script assigns it no other', async () => {
+    const fields = ['var gun = Gun.new()', 'var other = Gun.new()', 'var hand: Node = Gun.new()'];
+    expect(await run(['gun.fire()', 'gun = null'], fields)).toEqual(['gun.gd:fire']);
+    expect(await run(['other.fire()', 'self.other = Decoy.new()'], fields)).toEqual([]);
+    expect(await run(['hand.fire()', 'hand = Decoy.new()'], fields)).toEqual([]);
+  });
+
+  it('does not take a default value for what a parameter gets', async () => {
+    const { graph } = await index({ ...GAME, 'main.gd': 'extends Node\nfunc run(gun = Gun.new()):\n\tgun.fire()\nfunc typed(gun := Gun.new()):\n\tgun.fire()' });
+    expect(reached(graph, 'main.gd:run')).toEqual([]);
+    expect(reached(graph, 'main.gd:typed')).toEqual(['gun.gd:fire']);
+  });
+
+  it('takes a constant of a base before a class or autoload of its name', async () => {
+    const { graph } = await index({
+      ...GAME,
+      'project.godot': '[autoload]\nArms="*res://decoy.gd"',
+      'base.gd': 'class_name Base\nextends Node\nconst Decoy = preload("res://gun.gd")\nconst Arms = preload("res://gun.gd")',
+      'main.gd': 'extends Base\nfunc run():\n\tDecoy.new().fire()\nfunc arms():\n\tArms.new().fire()',
+    });
+    expect(reached(graph, 'main.gd:run')).toEqual(['gun.gd:fire']);
+    expect(reached(graph, 'main.gd:arms')).toEqual(['gun.gd:fire']);
+  });
+
+  it('gives up on fields that open more paths at every step', async () => {
+    // Three steps a field, forty fields deep: 3^40 paths without a bound.
+    const chain = Array.from({ length: 40 }, (_, i) => `var f${i} := self.f${i + 1}.f${i + 1}.f${i + 1}`);
+    const choice = Array.from({ length: 40 }, (_, i) => `var c${i} = self.c${i + 1} if x else self.d${i + 1}\nvar d${i} = self.c${i + 1}`);
+    const { graph } = await index({
+      'main.gd': ['class_name Main', 'extends Node', ...chain, 'var f40: Main', ...choice, 'var c40: Main', 'var d40: Main',
+        'func go():', '\tpass', 'func run():', '\tself.f0.go()', '\tself.c0.go()', 'func near():', '\tself.f38.go()', '\tself.c38.go()'].join('\n'),
+    });
+    expect(reached(graph, 'main.gd:run')).toEqual([]);
+    expect(reached(graph, 'main.gd:near')).toEqual(['main.gd:go']);
   });
 
   it('survives a binding that reads itself', async () => {
@@ -204,11 +241,19 @@ describe('a method that is named or handed on', () => {
       'main.gd': [
         'extends Node', 'var gun: Gun', 'func undo():', '\tpass', 'func redo(n):', '\tpass', 'func other():', '\tpass', 'func shown():', '\tpass',
         'func run(undo_redo: UndoRedo, other):', '\tundo_redo.add_undo_method(undo)', '\tundo_redo.add_do_method(redo.bind(1))',
-        '\tundo_redo.add_do_method(gun.fire.bind(1))', '\tvar steps = [self.shown, Callable(gun, "reload")]', '\treturn other',
+        '\tundo_redo.add_do_method(gun.fire.bind(1))', '\tvar steps = [self.shown, Callable(gun, "reload").bind(2)]', '\treturn other',
       ].join('\n'),
     });
     // `other` is the parameter there, not the method.
     expect(reached(graph, 'main.gd:run', `'references','calls'`)).toEqual(['gun.gd:fire', 'gun.gd:reload', 'main.gd:redo', 'main.gd:shown', 'main.gd:undo']);
+  });
+
+  it('is not what a local of its name or a key of a dictionary is', async () => {
+    const { graph } = await index({
+      ...GAME,
+      'main.gd': 'extends Node\nfunc gun():\n\tpass\nfunc reload():\n\tpass\nfunc run(gun: Gun):\n\tgun.call_deferred("fire")\n\treturn {reload = 2}',
+    });
+    expect(reached(graph, 'main.gd:run', `'references','calls'`)).toEqual(['gun.gd:fire']);
   });
 
   it('handles a signal on another object', async () => {
@@ -233,6 +278,20 @@ describe('an overridden method', () => {
 });
 
 describe('a sync follows what a type path reads', () => {
+  it('the uid of a scene and of a script', async () => {
+    const scene = (uid: string) => `[gd_scene format=3 uid="${uid}"]\n[ext_resource type="Script" path="res://gun.gd" id="1"]\n[node name="Gun" type="Node2D"]\nscript = ExtResource("1")`;
+    const { graph, dir } = await index({
+      ...GAME, 'gun.tscn': scene('uid://cgun1'), 'gun.gd.uid': 'uid://cgun2',
+      'main.gd': 'extends Node\nfunc run():\n\tpreload("uid://cgun1").instantiate().fire()\nfunc made():\n\tpreload("uid://cgun2").new().fire()',
+    });
+    expect(reached(graph, 'main.gd:run')).toEqual(['gun.gd:fire']);
+    expect(reached(graph, 'main.gd:made')).toEqual(['gun.gd:fire']);
+    write(dir, { 'gun.tscn': scene('uid://cother'), 'gun.gd.uid': 'uid://canother' });
+    await graph.sync();
+    expect(reached(graph, 'main.gd:run')).toEqual([]);
+    expect(reached(graph, 'main.gd:made')).toEqual([]);
+  });
+
   it.each([
     ['the return type of a method', { 'shop.gd': GAME['shop.gd'].replace('best() -> Gun', 'best() -> Decoy') }, ['decoy.gd:fire', 'shop.gd:best']],
     ['a return type taken away', { 'shop.gd': GAME['shop.gd'].replace('best() -> Gun', 'best()') }, ['shop.gd:best']],

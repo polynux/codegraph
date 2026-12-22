@@ -98,6 +98,8 @@ const CASES = {
   'gdscript/members': () => gd((i) => `func thing${i}(name: String) -> Big:\n\tvar value := helper(name)\n\treturn value.thing${p(i)}(name)\n\n`, 'class_name Big\nextends Node\n\nfunc helper(x: String) -> Big:\n\treturn self\n\n'),
   // One body: a local a line that is read once, then calls on what fields hold.
   'gdscript/locals': () => gd((i) => `\tvar value${i} := helper()\n\tvalue${i}.helper()\n`, 'class_name Big\nextends Node\n\nfunc helper() -> Big:\n\treturn self\n\nfunc run():\n'),
+  // One name in every method, read by its value unless it is assigned again there.
+  'gdscript/reassigned': () => gd((i) => `func thing${i}():\n\tvar value = Big.new()\n\tvalue.helper()\n\tfield${i} = value\n${i % 2 ? '\tvalue = null\n' : '\tvalue = 1\n'}\n`, 'class_name Big\nextends Node\n\nfunc helper():\n\tpass\n\n'),
   'gdscript/calls': () => gd((i) => `\titems[${i}].next.helper()\n`, 'class_name Big\nextends Node\n\nvar next: Big\nvar items: Array[Big] = []\n\nfunc helper():\n\tpass\n\nfunc run():\n'),
   'gdscript/checks': () => gd((i) => `\telif node is Big and node.thing == ${i}:\n\t\tnode.helper()\n`, 'class_name Big\nextends Node\n\nvar thing := 0\n\nfunc helper():\n\tpass\n\nfunc run(node: Node):\n\tif node == null:\n\t\tpass\n'),
   'gdscript/fields': () => gd((i) => `var value${i}: Big = value${p(i)}.next\n`, 'class_name Big\nextends Node\n\nvar next: Big\n'),

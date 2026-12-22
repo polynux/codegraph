@@ -77,32 +77,82 @@ function loadedPath(node: SyntaxNode | null | undefined, ctx: ExtractorContext):
 const MAX_TYPE_DEPTH = 8;
 const MAX_TYPE_PATH = 200;
 
-/** What a binding holds: the script or scene a preload/load names, its declared type, or what its value says. */
-function bindingType(node: SyntaxNode, ctx: ExtractorContext, depth = 0): string | null {
-  const value = getChildByField(node, 'value');
-  const loaded = loadedPath(value, ctx);
-  if (loaded && /\.(?:gd|tscn)$/.test(loaded)) return loaded;
+/**
+ * What a binding holds: the script or scene a preload/load names, its declared
+ * type, or what its value says. `body` is the one a local is declared in.
+ */
+function bindingType(node: SyntaxNode, ctx: ExtractorContext, depth = 0, body: SyntaxNode | null = null): string | null {
   const type = getChildByField(node, 'type');
-  if (type?.type === 'type') {
-    // `var hud: CanvasLayer = $HUD`: the type may be only the engine class of
-    // what is there. The project's own type wins where there is one.
-    const declared = text(type, ctx);
-    const held = value && /^\w+$/.test(declared) && isMade(value, loaded, ctx) ? typePath(value, node, ctx, depth + 1) : null;
-    return held ? `(${declared}|${held})` : declared;
-  }
-  return value ? typePath(value, node, ctx, depth + 1) : null;
+  const declared = type?.type === 'type' ? text(type, ctx) : null;
+  const value = getChildByField(node, 'value');
+  if (!value) return declared;
+  const loaded = loadedPath(value, ctx);
+  const script = loaded && /\.(?:gd|tscn)$/.test(loaded) ? loaded : null;
+  const made = loaded?.startsWith('uid://') ? 'scene' : madeBy(value, ctx);
+  // `var hud: CanvasLayer = $HUD`: the type may be only the engine class of
+  // what is there. The project's own type wins where there is one.
+  if (declared && !script && !(made && /^\w+$/.test(declared))) return declared;
+  const held = script ?? typePath(value, node, ctx, depth + 1);
+  if (!held) return declared;
+  // `:=` gives the binding its value's type for good, but of a scene that is
+  // only the engine's class, and `=` gives none: another value may follow.
+  const isFixed = node.type === 'const_statement' || (type?.type === 'inferred_type' && loaded === null && made !== 'scene');
+  if (!isFixed && mayChange(node, body, ctx)) return declared;
+  return declared && !script ? `(${declared}|${held})` : held;
 }
 
-/** Whether `value` says exactly what is held: a scene node, a new object or an instanced scene. */
-function isMade(value: SyntaxNode, loaded: string | null, ctx: ExtractorContext): boolean {
-  if (value.type === 'get_node' || loaded?.startsWith('uid://')) return true;
+/** How `value` says exactly what is held: a scene's node or instance, or a new object. */
+function madeBy(value: SyntaxNode, ctx: ExtractorContext): 'scene' | 'new' | null {
+  if (value.type === 'get_node') return 'scene';
   if (value.type === 'call') {
     const callee = value.namedChild(0);
-    return !!callee && /^get_node(?:_or_null)?$/.test(text(callee, ctx));
+    return callee && /^get_node(?:_or_null)?$/.test(text(callee, ctx)) ? 'scene' : null;
   }
   const last = value.type === 'attribute' ? partsOf(value).pop() : null;
-  const method = last?.type === 'attribute_call' ? last.namedChild(0) : null;
-  return !!method && /^(?:new|instantiate)$/.test(text(method, ctx));
+  const method = last?.type === 'attribute_call' && last.namedChild(0) ? text(last.namedChild(0)!, ctx) : null;
+  return method === 'new' ? 'new' : method === 'instantiate' ? 'scene' : null;
+}
+
+/** Where a tree assigns another value than null: to a name, and to a member of anything by its name. */
+interface Assignments { names: Map<string, number[]>; members: Set<string> }
+const assignmentsOfTree = new WeakMap<object, Assignments>();
+
+function assignmentsOf(tree: SyntaxNode['tree'], ctx: ExtractorContext): Assignments {
+  let found = assignmentsOfTree.get(tree);
+  if (found) return found;
+  assignmentsOfTree.set(tree, found = { names: new Map(), members: new Set() });
+  for (const node of tree.rootNode.descendantsOfType('assignment')) {
+    const left = node && getChildByField(node, 'left');
+    if (!left || getChildByField(node, 'right')?.type === 'null') continue;
+    if (left.type === 'identifier') {
+      const name = text(left, ctx);
+      const starts = found.names.get(name);
+      if (starts) starts.push(node.startIndex);
+      else found.names.set(name, [node.startIndex]);
+    } else if (left.type === 'attribute') {
+      const member = partsOf(left).pop();
+      if (member?.type === 'identifier') found.members.add(text(member, ctx));
+    }
+  }
+  return found;
+}
+
+/** Whether a binding may come to hold something else: a parameter always, a variable that the script assigns. */
+function mayChange(node: SyntaxNode, body: SyntaxNode | null, ctx: ExtractorContext): boolean {
+  const id = node.type === 'variable_statement' ? getChildByField(node, 'name') : null;
+  if (!id) return true;
+  const { names, members } = assignmentsOf(node.tree, ctx);
+  const name = text(id, ctx);
+  const starts = names.get(name) ?? [];
+  if (!body) return starts.length > 0 || members.has(name);
+  // The first one after the declaration: they are in the order of the source.
+  let low = 0;
+  for (let high = starts.length; low < high;) {
+    const middle = (low + high) >> 1;
+    if (starts[middle]! <= node.startIndex) low = middle + 1;
+    else high = middle;
+  }
+  return low < starts.length && starts[low]! < body.endIndex;
 }
 
 /** The operator of a `binary_operator`: `is`, `is not`, `as`, `and`. */
@@ -195,7 +245,7 @@ function namedType(name: string, at: SyntaxNode, ctx: ExtractorContext, depth: n
       for (let i = same.length - 1; i >= 0; i--) {
         const binding = same[i]!;
         if (scope.type === 'body' && binding.startIndex >= at.startIndex) continue;
-        if (binding.type === 'const_statement' || !pastClass) return bindingType(binding, ctx, depth);
+        if (binding.type === 'const_statement' || !pastClass) return bindingType(binding, ctx, depth, scope.type === 'body' ? scope : null);
       }
     }
     if (scope.type === 'class_definition') pastClass = true;
@@ -270,7 +320,7 @@ function memberPath(path: string | null, member: SyntaxNode, ctx: ExtractorConte
   return member.type === 'attribute_subscript' ? itemPath(`${path}.${text(name, ctx)}`) : null;
 }
 
-/** The method a callable names: `m`, `self.m`, `other.m`, each maybe with `.bind(...)`, or `Callable(other, "m")`. */
+/** The method a callable names: `m`, `self.m`, `other.m` or `Callable(other, "m")`, each maybe with `.bind(...)`. */
 function callableMethod(node: SyntaxNode | undefined, ctx: ExtractorContext): string | null {
   if (node?.type === 'identifier') return text(node, ctx);
   if (node?.type === 'attribute') {
@@ -278,6 +328,7 @@ function callableMethod(node: SyntaxNode | undefined, ctx: ExtractorContext): st
     const last = parts[parts.length - 1];
     if (last?.type === 'attribute_call' && last.namedChild(0) && text(last.namedChild(0)!, ctx) === 'bind') parts.pop();
     const method = parts.pop();
+    if (method?.type === 'call' && parts.length === 0) return callableMethod(method, ctx);
     if (method?.type !== 'identifier') return null;
     if (parts.length === 0) return text(method, ctx);
     let owner = typePath(parts[0]!, node, ctx);
@@ -352,6 +403,8 @@ const HANDING_ON: ReadonlySet<string> = new Set(['arguments', 'array', 'assignme
 function isHandedOn(node: SyntaxNode, ctx: ExtractorContext): boolean {
   const parent = node.parent;
   if (!parent || !HANDING_ON.has(parent.type)) return false;
+  // `{fire = 1}`: the key is the text "fire".
+  if (parent.type === 'pair' && getChildByField(parent, 'left')?.id === node.id) return false;
   const callee = parent.type === 'arguments' ? parent.parent?.namedChild(0) : null;
   return !callee || text(callee, ctx) !== 'connect';
 }
@@ -467,12 +520,13 @@ function expression(node: SyntaxNode, ctx: ExtractorContext): boolean {
       // A method held as a callable: `_changed.call_deferred()`. Godot 4's `_shoot.rpc()`
       // runs that method on remote peers. It is what is written, not its type. A
       // string is a name to an object and an argument to a callable, so both are
-      // filed, and only one of a method binds.
+      // filed, and only one of a method binds. A local or parameter of the
+      // method's name hides it, and then the owner isn't that name.
       if (NAMING_ARGUMENT.has(name)) {
         addNamedCall(ctx, call, owner, name, args);
         const holder = parts[i - 1]!;
         const held = holder.type === 'identifier' ? text(holder, ctx) : 'self';
-        if (held !== 'self' && (i === 1 || before)) addRef(ctx, call, i === 1 ? held : `${before}.${held}`, 'calls');
+        if (held !== 'self' && (i === 1 ? owner === held : before)) addRef(ctx, call, i === 1 ? held : `${before}.${held}`, 'calls');
         continue;
       }
       const named = stringValue(args[0], ctx);
@@ -500,11 +554,10 @@ export const gdscriptExtractor: LanguageExtractor = {
   interfaceTypes: [], structTypes: [], enumTypes: [], typeAliasTypes: [],
   // The generic walk is off: `expression` below files every call, since the
   // generic one would lose the receiver and read `emit` and `connect` as calls.
-  // It covers `f()`, `super()`, `a.b()`, `Type.new()`, `sig.emit()`, the two forms
-  // of connect, `rpc` / `rpc_id`, `preload` / `load` and node paths. Left out on
-  // purpose, as there's no receiver type to go by: a call on a call's result
-  // (`a().b()`), a longer chain (`a.b.c()`) and a call on a subscript (`a[0].b()`).
-  // A connect's handler is filed from any of those: it's in the arguments.
+  // It covers `f()`, `super()`, calls on whatever `typePath` can write down
+  // (`a.b.c()`, `a().b()`, `a[0].b()`), `Type.new()`, `sig.emit()`, the two forms
+  // of connect, methods named in a string, `preload` / `load` and node paths. A
+  // connect's handler is filed from any receiver: it's in the arguments.
   importTypes: [], callTypes: [], variableTypes: [],
   nameField: 'name', bodyField: 'body', paramsField: 'parameters', returnField: 'return_type',
   docstringStepOverTypes: ['annotation'],

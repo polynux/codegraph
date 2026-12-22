@@ -149,7 +149,7 @@ describe.skipIf(!kernelBuilt)('kernel GDScript extraction parity', () => {
     // the handler in `Callable(self, &"m")` is filed and `obj.call(&"m")`
     // calls `m` on the receiver's type. A NodePath `^"…"` reads
     // only as a node path: `get_node(^"A/B")` references the node, while
-    // `emit_signal(^"x")` names nothing and `obj.call(^"m")` calls its receiver.
+    // `emit_signal(^"x")` names nothing and `obj.call(^"m")` names no method.
     const late = refs.filter((r) => Number(r.split(' ')[2]) >= 175);
     expect(late).toContain('references died.emit 178');
     expect(late).toContain('references hit.emit 179');
@@ -161,7 +161,7 @@ describe.skipIf(!kernelBuilt)('kernel GDScript extraction parity', () => {
     expect(late).toContain('references $::Panel::Unique 195');
     expect(late).toContain('references $::Sibling 196');
     expect(late.some((r) => r.endsWith(' 197'))).toBe(false);
-    expect(late).toContain('calls target 199');
+    expect(late.some((r) => r.endsWith(' 199'))).toBe(false);
     expect(late).toContain('references hit.connect 200');
     expect(late).toContain('function_ref _on_died_sn 203');
     // Type paths: a receiver is written as how it is reached, for resolution to
@@ -194,6 +194,19 @@ describe.skipIf(!kernelBuilt)('kernel GDScript extraction parity', () => {
     };
     for (const [written, name] of Object.entries(calls)) expect(at(lineOf(written)), written).toContain(`calls ${name}`);
     expect(at(lineOf('loops.spin()'))).toEqual([]);
+    // A value says what a binding holds only while nothing else is assigned.
+    const from = lines.findIndex((l) => l.startsWith('func reassigned'));
+    const after = (written: string) => at(lines.findIndex((l, i) => i > from && l.trim() === written) + 1);
+    for (const kept of ['kept', 'emptied', 'typed', 'three']) expect(after(`${kept}.fire()`), kept).toEqual(['calls res://bullet.gd.fire']);
+    for (const changed of ['swapped', 'outside', 'fallback', 'one']) expect(after(`${changed}.fire()`), changed).toEqual([]);
+    expect(after('two.fire()')).toEqual(['calls self.make_gun().fire']);
+    expect(after('swapped_node.fire()')).toEqual(['calls Node2D.fire']);
+    expect(after('node_kept.fire()')).toEqual(['calls $::HUD::Panel.fire']);
+    // A parameter of a method's name hides it, and a key written `k = v` is text.
+    expect(after('handed_on.call_deferred("fire")')).toEqual(['calls Gun.fire']);
+    expect(after('type_paths.call("fire")')).toEqual([]);
+    expect(after('reassigned.call_deferred("x")')).toEqual(['calls reassigned.x', 'calls reassigned']);
+    expect(after('var keys = {hidden = 1, "a": hidden, hidden: 2}')).toEqual(['function_ref hidden']);
     // A method handed on as a value is a function_ref; a parameter is not one.
     expect(at(lineOf('undo.add_undo_method(type_paths)'))).toContain('function_ref type_paths');
     expect(at(lineOf('undo.add_undo_method(other.fire.bind(1))'))).toContain('function_ref Gun.fire');

@@ -10,7 +10,8 @@ and enabled autoloads, `.gd` or `.tscn`, by path or by `uid://`.
 A receiver is followed through what the project declares, over any number of steps:
 
 - the types of fields, parameters and locals, and the return types of methods,
-  also where a local takes them with `:=` or `=`;
+  also where a variable takes them with `:=`, or with `=` while the script
+  assigns it nothing else;
 - items of a typed `Array` or `Dictionary`, by index, loop or a method like `pop_back`;
 - `as`, and `is` in an `if` or `elif` and on the right of its `and`;
 - a scene node (`$Hand/Gun`, `get_node`, `@onready`) to the script on it, and an
@@ -38,7 +39,9 @@ when the node has no script.
   where it was registered, whatever comes before `connect`.
 - An anonymous handler has no reference.
 - A `uid://` two files share names neither. A script's uid is read from the
-  `.gd.uid` file beside it, and an edit of only that file doesn't start a sync.
+  `.gd.uid` file beside it, so an edit of only that file waits for the next sync
+  that something else starts.
+- A field without a type that another script assigns is still read by its value.
 - `var x: A` and `func f(p: A) -> A` make no reference to `A`. A type is only read
   when a call on the receiver needs it.
 - Adding, removing or re-attaching a script or scene, or changing a script's
@@ -52,7 +55,7 @@ when the node has no script.
 | Repository | Revision | `.gd` / resource files | Errors | Calls | Signal edges | Script to scene edges | Scene connections |
 |---|---|---:|---:|---:|---:|---:|---:|
 | mbrlabs/Lorien | `17e32227` | 50 / 34 | 0 | 631 | 58 | 154 | 0 |
-| Orama-Interactive/Pixelorama | `3bfdc273` | 249 / 127 | 0 | 5,719 | 226 | 1,035 | 657 |
+| Orama-Interactive/Pixelorama | `3bfdc273` | 249 / 127 | 0 | 5,717 | 226 | 1,035 | 657 |
 | godotengine/godot-demo-projects | `b761b4cd` | 461 / 671 | 0 | 1,584 | 45 | 1,864 | 571 |
 
 Lorien's `Main._save_project` reaches `ProjectManager.save_project`, and the
@@ -68,7 +71,7 @@ every call of a name the project declares, where the definition is
 | Repository | Calls Godot resolves | Before type paths | Now | Edge to another method |
 |---|---:|---:|---:|---:|
 | mbrlabs/Lorien | 552 | 548 | 552 | 0 |
-| Orama-Interactive/Pixelorama | 4,745 | 3,759 | 4,725 | 4 |
+| Orama-Interactive/Pixelorama | 4,745 | 3,759 | 4,723 | 4 |
 
 The other way round, 4 calls in Lorien and 35 in Pixelorama have an edge where
 Godot gives no definition: calls through a scene node, an instanced scene, an `is`

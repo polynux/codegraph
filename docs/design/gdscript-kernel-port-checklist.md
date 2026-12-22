@@ -225,7 +225,8 @@ refs are each strictly walk-ordered.
   Without an owner only a `connect`'s handlers are filed. In order:
   - `call`, `call_deferred`, `callv`, `rpc`, `rpc_id`: `calls <owner>.<name>` for a
     literal naming argument, and the part before the call as a callable held
-    there, `calls <its text>` for the first part and `calls <path before it>.<its
+    there, `calls <its text>` for the first part, when no local or parameter
+    has that name, and `calls <path before it>.<its
     text>` later on. Both are filed, since only one can be a method;
   - `emit_signal` / `connect` with a non-empty literal: the signal is the literal
     (`self`) or `<owner>.<literal>`; a connect files handlers;
@@ -234,7 +235,7 @@ refs are each strictly walk-ordered.
   - `new` is `instantiates <owner>`, anything else `calls <owner>.<method>`.
 - **A method handed on as a value** (`addMethodValue`): an identifier that names a
   method of the script and no nearer binding, `self.m`, `other.m.bind(...)` or
-  `Callable(other, "m")`, as an argument, an item, a pair, an assigned or a
+  `Callable(other, "m")`, as an argument, an item, a pair's value, an assigned or a
   returned value, files `function_ref`. The arguments of `connect` are left to it.
 - **`addConnectHandlers`**: a literal first argument or three or more
   arguments → the handler is argument 1; otherwise argument 0, and argument 1
@@ -276,9 +277,13 @@ A path is a root and its steps:
 - **`bindingType(node)`**: a loaded `.gd` or `.tscn`; else the declared type, with
   `(declared|made)` when the value is a scene node, a new object or an instanced
   scene, as `var gun: Node2D = $Gun` may only name the engine's class; else the
-  path of the value.
+  path of the value. What comes from the value counts only for a `const`, a `:=`
+  whose value is not from a scene, or a variable that `mayChange` clears: no
+  assignment but of `null` to it, after its declaration and in its body for a
+  local, anywhere in the script (`x = `, `any.x = `) for a field. A parameter's
+  default with `=` says nothing.
 - The bindings of a scope and the methods of a script are read once a tree
-  (`bindingsIn`, `methodNames`), so a body of n locals costs n and not n².
+  (`bindingsIn`, `methodNames`, `assignmentsOf`), so a body of n locals costs n and not n².
 
 ## Text semantics
 
@@ -416,7 +421,7 @@ same way.
 - **No `EXTRACTION_VERSION` bump**: the graph is unchanged.
 
 **Type paths (2026-12-22, Linux)**: 1,147 of 1,147 files, 0 differences, 0
-deferrals; with `--damage 6 --scramble 20`, seed 7: 17,172 compares, 13,948 on a
+deferrals; with `--damage 6 --scramble 20`, seed 11: 17,280 compares, 14,025 on a
 tree with an error, 0 differences, 0 kernel failures. The graphs of Lorien,
 Pixelorama, the demo projects and a private game are the same with the kernel and
 with `CODEGRAPH_KERNEL=0`.

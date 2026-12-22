@@ -27,10 +27,14 @@ export function godotAutoloadSection(config: string): string {
  * to: which Godot files exist, what runs on each scene node, and what each script
  * class is called and extends, its signals, and its typed bindings. `extends
  * "res://base.gd"` waits for a file, `$Panel` and an autoload scene for what is
- * attached where, `Types.save()` for a class_name, and `Bus.fired.connect` for a
- * signal. Null without Godot files.
+ * attached where, `Types.save()` for a class_name, `Bus.fired.connect` for a
+ * signal, and `preload("uid://…")` for the file that has it. `readStart` gives
+ * the first line of a file at least. Null without Godot files.
  */
-export function godotStructureText(queries: Pick<QueryBuilder, 'getFilePathsByLanguages' | 'getNodesByKindAndLanguage'>): string | null {
+export function godotStructureText(
+  queries: Pick<QueryBuilder, 'getFilePathsByLanguages' | 'getNodesByKindAndLanguage'>,
+  readStart: (file: string) => string | null
+): string | null {
   const files = queries.getFilePathsByLanguages(['gdscript', 'godot_resource']);
   if (files.length === 0) return null;
   const attached = queries.getNodesByKindAndLanguage('component', 'godot_resource')
@@ -49,7 +53,8 @@ export function godotStructureText(queries: Pick<QueryBuilder, 'getFilePathsByLa
   const returns = queries.getNodesByKindAndLanguage('method', 'gdscript')
     .map((n) => `${n.qualifiedName}${/\) (-> .+)$/.exec(n.signature ?? '')?.[1] ?? ''}`)
     .filter((text) => /-> (.+)$/.exec(text)?.[1]?.match(/\w+/g)?.some((name) => named.has(name)));
-  return [...files.sort(), ...attached.sort(), ...classes.sort(), ...members.sort(), ...returns.sort()].join('\n');
+  const uids = files.map((file) => `${file}=${uidOf(file, readStart) ?? ''}`);
+  return [...uids.sort(), ...attached.sort(), ...classes.sort(), ...members.sort(), ...returns.sort()].join('\n');
 }
 
 /** Godot's scene nodes, read once per generation of the node list. */
@@ -109,17 +114,19 @@ function sceneIndexOf(ctx: ResolutionContext): SceneIndex {
   return index;
 }
 
-/**
- * The script or scene a `uid://` is: Godot writes a script's in a `.gd.uid`
- * beside it, and a scene's in the scene's first line.
- */
+/** A script's `uid://` is in a `.gd.uid` beside it, and a scene's in the scene's first line. */
+function uidOf(file: string, read: (file: string) => string | null): string | undefined {
+  if (file.endsWith('.gd')) return read(`${file}.uid`)?.trim();
+  return file.endsWith('.tscn') ? /^\[gd_scene[^\n]*\buid="([^"]+)"/.exec(read(file) ?? '')?.[1] : undefined;
+}
+
+/** The script or scene a `uid://` is. */
 function fileOfUid(uid: string, ctx: ResolutionContext): string | null {
   const index = sceneIndexOf(ctx);
   if (!index.fileOfUid) {
     index.fileOfUid = new Map();
     for (const file of ctx.getAllFiles()) {
-      const written = file.endsWith('.gd') ? ctx.readFile(`${file}.uid`)?.trim()
-        : file.endsWith('.tscn') ? /^\[gd_scene[^\n]*\buid="([^"]+)"/.exec(ctx.readFile(file) ?? '')?.[1] : undefined;
+      const written = uidOf(file, (at) => ctx.readFile(at));
       if (written) index.fileOfUid.set(written, index.fileOfUid.has(written) ? null : file);
     }
   }
@@ -246,8 +253,14 @@ type Arrival = { cls: Node } | { scene: string } | { container: string; from: Un
 
 const arriveAt = (cls: Node | undefined): Arrival | undefined => cls && { cls };
 
-/** One type path resolves others: what a member says it holds, what a method says it returns. */
+/**
+ * One type path resolves others: what a member says it holds, what a method says
+ * it returns. Each step of one can open a path of as many steps, so the depth
+ * alone would let a few lines cost minutes: a reference has so many paths to read.
+ */
 const MAX_TYPE_DEPTH = 24;
+const MAX_TYPE_PATHS = 500;
+let pathsLeft = MAX_TYPE_PATHS;
 
 /** `ref`, as if written by `node`: a name means what it does where it is written. */
 function writtenBy(node: Node, ref: UnresolvedRef): UnresolvedRef {
@@ -306,7 +319,7 @@ function containerStep(container: string, step: string): string | undefined {
  * for finding a base class, which must not look in base classes.
  */
 function arrive(written: string, ref: UnresolvedRef, ctx: ResolutionContext, inherited = true, depth = 0): Arrival | undefined {
-  if (depth > MAX_TYPE_DEPTH) return undefined;
+  if (depth > MAX_TYPE_DEPTH || --pathsLeft < 0) return undefined;
   const end = rootLength(written);
   let at = rootOf(written.slice(0, end), ref, ctx, inherited, depth);
   for (const step of written.slice(end).match(/\[(?:in)?\]|\.\w+(?:\(\))?/g) ?? []) {
@@ -334,9 +347,14 @@ function arrive(written: string, ref: UnresolvedRef, ctx: ResolutionContext, inh
 /** An inner class of `cls`, or what its binding of that name holds, inherited or not. */
 function memberType(cls: Node, name: string, ref: UnresolvedRef, ctx: ResolutionContext, inherited: boolean, depth: number): Arrival | undefined {
   const inner = classAt(cls.filePath, `${cls.qualifiedName}::${name}`, ctx);
-  if (inner) return { cls: inner };
-  const member = memberOf(cls, name, (n) => isBinding(n) || n.kind === 'class', ref, ctx, inherited);
-  return member?.kind === 'class' ? { cls: member } : member && heldBy(member, ref, ctx, inherited, depth);
+  const member = inner ?? memberOf(cls, name, isTyped, ref, ctx, inherited);
+  return member && typeOf(member, ref, ctx, inherited, depth);
+}
+
+const isTyped = (n: Node): boolean => isBinding(n) || n.kind === 'class';
+
+function typeOf(member: Node, ref: UnresolvedRef, ctx: ResolutionContext, inherited: boolean, depth: number): Arrival | undefined {
+  return member.kind === 'class' ? { cls: member } : heldBy(member, ref, ctx, inherited, depth);
 }
 
 function heldBy(binding: Node, ref: UnresolvedRef, ctx: ResolutionContext, inherited: boolean, depth: number): Arrival | undefined {
@@ -372,8 +390,7 @@ function rootOf(name: string, ref: UnresolvedRef, ctx: ResolutionContext, inheri
     const inner = name.slice(1, -1);
     const between = outsideBrackets(inner, 0, (at) => at === '|' || at === '&');
     const first = arrive(inner.slice(0, between), ref, ctx, inherited, depth + 1);
-    // One arm usually settles it. Reading both each time would double the work
-    // at every binding that fields holding each other go through.
+    // One arm usually settles it.
     if (inner[between] === '|' ? first : !first) return first;
     const second = arrive(inner.slice(between + 1), ref, ctx, inherited, depth + 1);
     if (inner[between] === '|') return second;
@@ -395,6 +412,9 @@ function rootOf(name: string, ref: UnresolvedRef, ctx: ResolutionContext, inheri
       .find((n) => n.kind === 'constant' || (isBinding(n) && scope === own));
     if (binding) return heldBy(binding, ref, ctx, inherited, depth);
   }
+  // Then what its bases declare. Finding a base must not come back here.
+  const member = own && inherited ? memberOf(parentOf(own, ref, ctx), name, isTyped, ref, ctx) : undefined;
+  if (member) return typeOf(member, ref, ctx, inherited, depth);
   const autoload = autoloadsOf(projectDir(ref.filePath, ctx), ctx).get(name);
   if (autoload !== undefined) {
     const file = autoloadScript(autoload, ref, ctx);
@@ -402,11 +422,7 @@ function rootOf(name: string, ref: UnresolvedRef, ctx: ResolutionContext, inheri
   }
   const classes = ctx.getNodesByName(name).filter((n) => n.language === 'gdscript' && n.kind === 'class' && n.isExported &&
     projectDir(n.filePath, ctx) === projectDir(ref.filePath, ctx));
-  if (classes.length === 1) return { cls: classes[0]! };
-  if (!inherited || classes.length > 1) return undefined;
-  // What a base class declares, after the global names so that finding a base can't come back here.
-  const base = own && parentOf(own, ref, ctx);
-  return base && memberType(base, name, ref, ctx, true, depth);
+  return classes.length === 1 ? { cls: classes[0]! } : undefined;
 }
 
 /** The class a name, a script path or a longer type path is. */
@@ -521,6 +537,7 @@ const GDSCRIPT_SCOPED_KINDS: ReadonlySet<ReferenceKind> = new Set<ReferenceKind>
  * one this file answers and the shared strategies should look at it.
  */
 export function matchGodotReference(ref: UnresolvedRef, ctx: ResolutionContext): ResolvedRef | null | undefined {
+  pathsLeft = MAX_TYPE_PATHS;
   if (ref.language === 'godot_resource') return matchSceneReference(ref, ctx);
   if (ref.language !== 'gdscript') return undefined;
   // `@abstract`, `@export`, `@onready`: GDScript has no annotations of a

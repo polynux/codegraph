@@ -802,12 +802,13 @@ const IFACE_OVERRIDE_LANGS = new Set([
   'arkts', 'gdscript',
 ]);
 /**
- * Godot runs these itself, a script's and its base's both: a base's `_ready`
- * never calls the one a subclass declares.
+ * Godot runs these itself, on the object's own class: nothing calls a base's
+ * `_ready` and lands in a subclass's, and `super()` goes the other way.
  */
 const GODOT_CALLBACKS: ReadonlySet<string> = new Set([
   '_init', '_static_init', '_ready', '_process', '_physics_process', '_enter_tree', '_exit_tree', '_notification',
   '_input', '_shortcut_input', '_unhandled_input', '_unhandled_key_input', '_gui_input', '_draw',
+  '_integrate_forces', '_get', '_set', '_get_property_list', '_validate_property', '_to_string',
 ]);
 /**
  * Languages whose static and instance methods override only their own kind:

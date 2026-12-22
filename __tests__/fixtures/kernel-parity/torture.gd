@@ -283,3 +283,44 @@ func handed_on(other: Gun, sort_by) -> Array:
 	var table := {"a": handed_on, "b": [type_paths]}
 	table.b = type_paths
 	return [Callable(other, "fire"), Callable(self, "handed_on")]
+
+
+# What a binding may come to hold, and names that hide a method.
+var kept = Bullet.new()
+var swapped = Bullet.new()
+var emptied = Bullet.new()
+var outside = Bullet.new()
+var swapped_node: Node2D = $HUD
+@onready var node_kept := $HUD/Panel
+
+
+func reassigned(fallback = Bullet.new(), typed := Bullet.new(), weapon_or: Gun = null):
+	swapped = Shop.new()
+	emptied = null
+	self.outside = Shop.new()
+	swapped_node = $HUD/Score
+	kept.fire()
+	swapped.fire()
+	emptied.fire()
+	outside.fire()
+	swapped_node.fire()
+	node_kept.fire()
+	fallback.fire()
+	typed.fire()
+	var one = Bullet.new()
+	one.fire()
+	one = Shop.new()
+	var two := make_gun(1)
+	two.fire()
+	two = make_gun(2)
+	var three = Bullet.new()
+	three.fire()
+
+
+func hidden(handed_on: Gun, type_paths = null):
+	handed_on.call_deferred("fire")
+	type_paths.call("fire")
+	reassigned.call_deferred("x")
+	var keys = {hidden = 1, "a": hidden, hidden: 2}
+	var bound = [Callable(handed_on, "fire").bind(1), Callable(self, "hidden").bind(keys)]
+	return bound
