@@ -291,6 +291,22 @@ describe('an overridden method', () => {
 });
 
 describe('a sync follows what a type path reads', () => {
+  it('a member of a base that hides a class or an autoload, with a type or without', async () => {
+    const base = 'class_name Base\nextends Node';
+    const { graph, dir } = await index({
+      ...GAME, 'project.godot': '[autoload]\nArms="*res://decoy.gd"', 'base.gd': base,
+      'main.gd': 'extends Base\nfunc run():\n\tGun.new().fire()\nfunc arms():\n\tArms.fire()',
+    });
+    const both = () => [reached(graph, 'main.gd:run'), reached(graph, 'main.gd:arms')];
+    expect(both()).toEqual([['gun.gd:fire'], ['decoy.gd:fire']]);
+    write(dir, { 'base.gd': `${base}\nconst Gun = 3` });
+    await graph.sync();
+    expect(both()).toEqual([[], ['decoy.gd:fire']]);
+    write(dir, { 'base.gd': `${base}\nvar Arms` });
+    await graph.sync();
+    expect(both()).toEqual([['gun.gd:fire'], []]);
+  });
+
   it('the uid of a scene and of a script', async () => {
     const scene = (uid: string) => `[gd_scene format=3 uid="${uid}"]\n[ext_resource type="Script" path="res://gun.gd" id="1"]\n[node name="Gun" type="Node2D"]\nscript = ExtResource("1")`;
     const { graph, dir } = await index({

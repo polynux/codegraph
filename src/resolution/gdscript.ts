@@ -22,18 +22,30 @@ export function godotAutoloadSection(config: string): string {
   return /^\[autoload\][ \t]*\r?\n([\s\S]*?)(?=^\[|$(?![\s\S]))/m.exec(config)?.[1] ?? '';
 }
 
+/** Its names and their values, the first of each. */
+function autoloadsIn(config: string): Map<string, string> {
+  const autoloads = new Map<string, string>();
+  for (const line of godotAutoloadSection(config).split(/\r?\n/)) {
+    const eq = line.indexOf('=');
+    const name = line.slice(0, eq).trim();
+    if (eq > 0 && !autoloads.has(name)) autoloads.set(name, line.slice(eq + 1).trim());
+  }
+  return autoloads;
+}
+
 /**
  * What a script's references read besides its own text and the names they bind
  * to: which Godot files exist, what runs on each scene node, and what each script
  * class is called and extends, its signals, and its typed bindings. `extends
  * "res://base.gd"` waits for a file, `$Panel` and an autoload scene for what is
  * attached where, `Types.save()` for a class_name, `Bus.fired.connect` for a
- * signal, and `preload("uid://…")` for the file that has it. `readStart` gives
- * the first line of a file at least. Null without Godot files.
+ * signal, and `preload("uid://…")` for the file that has it. `read` gives a
+ * project.godot, and the first line at least of any other file. Null without
+ * Godot files.
  */
 export function godotStructureText(
   queries: Pick<QueryBuilder, 'getFilePathsByLanguages' | 'getNodesByKindAndLanguage'>,
-  readStart: (file: string) => string | null
+  read: (file: string) => string | null
 ): string | null {
   const files = queries.getFilePathsByLanguages(['gdscript', 'godot_resource']);
   if (files.length === 0) return null;
@@ -42,18 +54,24 @@ export function godotStructureText(
   const classes = queries.getNodesByKindAndLanguage('class', 'gdscript')
     .map((n) => `${n.filePath}|${n.qualifiedName}|${n.isExported ? 'global' : ''}|${n.signature ?? ''}`);
   // A signal's use is filed under `emit` or `connect`, so a signal coming or
-  // going wakes nothing by its name; a binding's type is read by what inherits it.
+  // going wakes nothing by its name; a binding's type is read by what inherits it,
+  // and one without a type still hides the class or autoload of its name.
+  const global = new Set(queries.getNodesByKindAndLanguage('class', 'gdscript').map((n) => n.name));
+  for (const file of files) {
+    if (path.posix.basename(file) !== GODOT_PROJECT_FILE) continue;
+    for (const name of autoloadsIn(read(file) ?? '').keys()) global.add(name);
+  }
   const members = (['field', 'property', 'constant'] as const)
     .flatMap((kind) => queries.getNodesByKindAndLanguage(kind, 'gdscript'))
-    .filter((n) => n.returnType || n.decorators?.includes('signal'))
-    .map((n) => `${n.qualifiedName}:${n.returnType ?? 'signal'}`);
+    .filter((n) => n.returnType || n.decorators?.includes('signal') || global.has(n.name))
+    .map((n) => `${n.kind} ${n.qualifiedName}:${n.returnType ?? n.decorators?.join() ?? ''}`);
   // What a call gives is read by what is called on it. Most methods give a
   // type of the engine's, which nothing in the project is found through.
   const named = new Set([...queries.getNodesByKindAndLanguage('class', 'gdscript'), ...queries.getNodesByKindAndLanguage('constant', 'gdscript')].map((n) => n.name));
   const returns = queries.getNodesByKindAndLanguage('method', 'gdscript')
     .map((n) => `${n.qualifiedName}${/\) (-> .+)$/.exec(n.signature ?? '')?.[1] ?? ''}`)
     .filter((text) => /-> (.+)$/.exec(text)?.[1]?.match(/\w+/g)?.some((name) => named.has(name)));
-  const uids = files.map((file) => `${file}=${uidOf(file, readStart) ?? ''}`);
+  const uids = files.map((file) => `${file}=${uidOf(file, read) ?? ''}`);
   return [...uids.sort(), ...attached.sort(), ...classes.sort(), ...members.sort(), ...returns.sort()].join('\n');
 }
 
@@ -158,12 +176,7 @@ function autoloadsOf(project: string, ctx: ResolutionContext): Map<string, strin
   if (!projects) autoloadsByText.set(ctx, projects = new Map());
   const known = projects.get(project);
   if (known && known.config === config) return known.names;
-  const names = new Map<string, string>();
-  for (const line of config ? godotAutoloadSection(config).split(/\r?\n/) : []) {
-    const eq = line.indexOf('=');
-    const name = line.slice(0, eq).trim();
-    if (eq > 0 && !names.has(name)) names.set(name, line.slice(eq + 1).trim());
-  }
+  const names = autoloadsIn(config ?? '');
   projects.set(project, { config, names });
   return names;
 }
@@ -413,9 +426,8 @@ function rootOf(name: string, ref: UnresolvedRef, ctx: ResolutionContext, inheri
     const member = nodesAt(ref.filePath, `${scope.qualifiedName}::${name}`, ctx).find(inView)
       ?? (inherited ? memberOf(parentOf(scope, ref, ctx), name, inView, ref, ctx) : undefined);
     if (member) return typeOf(member, ref, ctx, inherited, depth);
+    if (pathsLeft < 0) return undefined; // a base not read to its end may declare it
   }
-  // A base that was not read to its end may declare the name.
-  if (pathsLeft < 0) return undefined;
   const autoload = autoloadsOf(projectDir(ref.filePath, ctx), ctx).get(name);
   if (autoload !== undefined) {
     const file = autoloadScript(autoload, ref, ctx);

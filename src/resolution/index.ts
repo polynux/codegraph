@@ -422,10 +422,11 @@ function godotAutoloadDigestText(abs: string): string {
   }
 }
 
-/** The first kilobyte of a file, which holds a scene's first line: the rest can be megabytes. */
-function startOfFile(abs: string): string | null {
+/** A project.godot, or the first kilobyte of a file, which holds a scene's first line: the rest can be megabytes. */
+function readForGodotStructure(abs: string): string | null {
   let fd: number | undefined;
   try {
+    if (path.basename(abs) === GODOT_PROJECT_FILE) return fs.readFileSync(abs, 'utf-8');
     fd = fs.openSync(abs, 'r');
     const start = Buffer.alloc(1024);
     return start.toString('utf-8', 0, fs.readSync(fd, start, 0, start.length, 0));
@@ -438,7 +439,7 @@ function startOfFile(abs: string): string | null {
 
 /** A snapshot entry with no file behind it: see `godotStructureText`. Null without Godot files. */
 function godotStructureDigest(queries: QueryBuilder, projectRoot: string): string | null {
-  const structure = godotStructureText(queries, (file) => startOfFile(path.join(projectRoot, file)));
+  const structure = godotStructureText(queries, (file) => readForGodotStructure(path.join(projectRoot, file)));
   return structure === null ? null : createHash('sha256').update(structure).digest('hex').slice(0, 16);
 }
 
