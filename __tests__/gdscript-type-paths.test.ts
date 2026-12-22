@@ -123,6 +123,19 @@ describe('a receiver reached through declared types', () => {
     expect(reached(graph, 'main.gd:arms')).toEqual(['gun.gd:fire']);
   });
 
+  it("looks in a class's bases before the script around it, and in that one's bases before the global names", async () => {
+    const { graph } = await index({
+      ...GAME,
+      'tools.gd': 'extends Node\nconst Decoy = preload("res://gun.gd")\nconst Tool = preload("res://gun.gd")\nvar held: Gun',
+      'outer.gd': 'extends "res://tools.gd"\nclass Inner:\n\tfunc run():\n\t\tDecoy.new().fire()\n\tfunc field():\n\t\theld.fire()',
+      'inner.gd': 'extends Node\nconst Tool = preload("res://decoy.gd")\nclass Inner extends "res://tools.gd":\n\tfunc run():\n\t\tTool.new().fire()',
+    });
+    expect(reached(graph, 'outer.gd:run')).toEqual(['gun.gd:fire']);
+    // An instance field of the script around it is not in view.
+    expect(reached(graph, 'outer.gd:field')).toEqual([]);
+    expect(reached(graph, 'inner.gd:run')).toEqual(['gun.gd:fire']);
+  });
+
   it('gives up on fields that open more paths at every step', async () => {
     // Three steps a field, forty fields deep: 3^40 paths without a bound.
     const chain = Array.from({ length: 40 }, (_, i) => `var f${i} := self.f${i + 1}.f${i + 1}.f${i + 1}`);

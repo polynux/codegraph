@@ -761,7 +761,6 @@ impl<'t> Walker<'t> {
         if name == "self" || name == "super" {
             return Some(name.to_string());
         }
-        let mut past_class = false;
         for k in (0..anc.len()).rev() {
             let scope = anc[k];
             match scope.kind() {
@@ -816,13 +815,12 @@ impl<'t> Walker<'t> {
                             if kind == "body" && binding.start_byte() >= at.start_byte() {
                                 continue;
                             }
-                            if binding.kind() == "const_statement" || !past_class {
-                                return self.binding_type(binding, &anc[..=k], depth, (kind == "body").then_some(scope));
-                            }
+                            return self.binding_type(binding, &anc[..=k], depth, (kind == "body").then_some(scope));
                         }
                     }
                 }
-                "class_definition" => past_class = true,
+                // What an inner class does not declare is left to resolution.
+                "class_definition" => break,
                 _ => {}
             }
         }

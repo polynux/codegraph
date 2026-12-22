@@ -203,9 +203,9 @@ function bindingsIn(scope: SyntaxNode, ctx: ExtractorContext): Map<string, Synta
 function namedType(name: string, at: SyntaxNode, ctx: ExtractorContext, depth: number): string | null {
   if (name === 'self' || name === 'super') return name;
   // Parameters and preceding locals shadow class members, and bindings in a
-  // sibling method or inner class are never in view. Past a class, an inner
-  // class sees its outer classes' constants, but not their instance fields.
-  let pastClass = false;
+  // sibling method or inner class are never in view. What an inner class does not
+  // declare is left to resolution: its base, maybe in another file, comes before
+  // the constants of the class around it.
   let scope: SyntaxNode | null = at.parent;
   while (scope) {
     if (scope.type === 'if_statement' || scope.type === 'elif_clause') {
@@ -245,11 +245,10 @@ function namedType(name: string, at: SyntaxNode, ctx: ExtractorContext, depth: n
       for (let i = same.length - 1; i >= 0; i--) {
         const binding = same[i]!;
         if (scope.type === 'body' && binding.startIndex >= at.startIndex) continue;
-        if (binding.type === 'const_statement' || !pastClass) return bindingType(binding, ctx, depth, scope.type === 'body' ? scope : null);
+        return bindingType(binding, ctx, depth, scope.type === 'body' ? scope : null);
       }
     }
-    if (scope.type === 'class_definition') pastClass = true;
-    scope = scope.parent;
+    scope = scope.type === 'class_definition' ? null : scope.parent;
   }
   return name; // a globally registered class, or an unresolved dynamic receiver
 }

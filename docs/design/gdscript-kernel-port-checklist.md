@@ -272,8 +272,10 @@ A path is a root and its steps:
   only) and `and` (its right side) narrow by `name is T`; a `for` gives its
   explicit type or `<collection>[in]`; a `function_definition` or `lambda` its
   parameter; a `body`, `class_body` or `source` the last binding of that name,
-  in a `body` only one before `at`. Past a `class_definition` only constants are
-  seen. Nothing found: the name itself (a global class or autoload).
+  in a `body` only one before `at`. A `class_definition` ends the climb. Nothing
+  found: the name itself, for resolution to look up in Godot's order: the class,
+  its bases, the class around it (constants and inner classes only) and that one's
+  bases, then autoloads and global classes.
 - **`bindingType(node)`**: a loaded `.gd` or `.tscn`; else the declared type, with
   `(declared|made)` when the value is a scene node, a new object or an instanced
   scene, as `var gun: Node2D = $Gun` may only name the engine's class; else the
@@ -421,7 +423,7 @@ same way.
 - **No `EXTRACTION_VERSION` bump**: the graph is unchanged.
 
 **Type paths (2026-12-22, Linux)**: 1,147 of 1,147 files, 0 differences, 0
-deferrals; with `--damage 6 --scramble 20`, seed 11: 17,280 compares, 14,025 on a
+deferrals; with `--damage 6 --scramble 20`, seed 12: 17,280 compares, 14,031 on a
 tree with an error, 0 differences, 0 kernel failures. The graphs of Lorien,
 Pixelorama, the demo projects and a private game are the same with the kernel and
 with `CODEGRAPH_KERNEL=0`.

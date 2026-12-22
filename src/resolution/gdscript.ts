@@ -400,21 +400,22 @@ function rootOf(name: string, ref: UnresolvedRef, ctx: ResolutionContext, inheri
     const file = gdscriptPath(name, ref.filePath, ctx);
     return file?.endsWith('.tscn') ? { scene: file } : arriveAt(file ? scriptClass(file, ctx) : undefined);
   }
-  // A class sees its own bindings and inner classes, then each outer class's
-  // constants and inner classes: never an outer class's instance fields.
+  // A class sees its own bindings and inner classes, then its bases', then each
+  // outer class's constants and inner classes with that one's bases': never an
+  // outer class's instance fields. Finding a base must not look in bases.
   const own = ownerOf(ref, ctx);
   for (let scope = own; scope; scope = classAt(ref.filePath, outerName(scope.qualifiedName), ctx)) {
     const inner = classAt(ref.filePath, `${scope.qualifiedName}::${name}`, ctx);
     if (inner) return { cls: inner };
     // A script without class_name has no name: its node's is only its file's.
     if (scope.name === name && (scope.qualifiedName.includes('::') || scope.isExported)) return { cls: scope };
-    const binding = nodesAt(ref.filePath, `${scope.qualifiedName}::${name}`, ctx)
-      .find((n) => n.kind === 'constant' || (isBinding(n) && scope === own));
-    if (binding) return heldBy(binding, ref, ctx, inherited, depth);
+    const inView = (n: Node): boolean => n.kind === 'constant' || n.kind === 'class' || (isBinding(n) && scope === own);
+    const member = nodesAt(ref.filePath, `${scope.qualifiedName}::${name}`, ctx).find(inView)
+      ?? (inherited ? memberOf(parentOf(scope, ref, ctx), name, inView, ref, ctx) : undefined);
+    if (member) return typeOf(member, ref, ctx, inherited, depth);
   }
-  // Then what its bases declare. Finding a base must not come back here.
-  const member = own && inherited ? memberOf(parentOf(own, ref, ctx), name, isTyped, ref, ctx) : undefined;
-  if (member) return typeOf(member, ref, ctx, inherited, depth);
+  // A base that was not read to its end may declare the name.
+  if (pathsLeft < 0) return undefined;
   const autoload = autoloadsOf(projectDir(ref.filePath, ctx), ctx).get(name);
   if (autoload !== undefined) {
     const file = autoloadScript(autoload, ref, ctx);

@@ -141,7 +141,7 @@ describe.skipIf(!kernelBuilt)('kernel GDScript extraction parity', () => {
     expect(refs).toContain('calls res://bullet.gd.fire 75');
     expect(refs).toContain('calls Array[Bullet][in].fire 96');
     expect(refs).toContain('calls int.foo 118');
-    expect(refs).toContain('calls res://inner.gd.deep_call 170');
+    expect(refs).toContain('calls INNER_CONST.deep_call 170');
     expect(refs).toContain('function_ref _on_died_godot3 59');
     // A preload in a method references the file twice: from the method and the file.
     expect(result.unresolvedReferences.filter((r) => r.referenceName === 'res://scenes/level.tscn' && r.referenceKind === 'imports')).toHaveLength(2);

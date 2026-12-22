@@ -41,7 +41,8 @@ when the node has no script.
 - A `uid://` two files share names neither. A script's uid is read from the
   `.gd.uid` file beside it, so an edit of only that file waits for the next sync
   that something else starts.
-- A field without a type that another script assigns is still read by its value.
+- A variable without a type that another script assigns, or `set("x", …)`, is still
+  read by its value.
 - `var x: A` and `func f(p: A) -> A` make no reference to `A`. A type is only read
   when a call on the receiver needs it.
 - Adding, removing or re-attaching a script or scene, or changing a script's
