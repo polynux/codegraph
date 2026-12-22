@@ -46,8 +46,9 @@ when the node has no script.
 - `var x: A` and `func f(p: A) -> A` make no reference to `A`. A type is only read
   when a call on the receiver needs it.
 - Adding, removing or re-attaching a script or scene, or changing a script's
-  `class_name`, `extends`, signals, typed members or return types, re-resolves every GDScript and
-  scene reference in the project, as what any one depends on isn't recorded.
+  `class_name`, `extends`, signals, typed members or return types, or a member of the
+  same name as one, re-resolves every GDScript and scene reference in the project,
+  as what any one depends on isn't recorded.
 - Past a name's ceiling, which is 500 references in any language, a new definition
   of that name doesn't wake them, so a sync can differ from a fresh index there.
 

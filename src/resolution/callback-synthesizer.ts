@@ -809,6 +809,9 @@ const GODOT_CALLBACKS: ReadonlySet<string> = new Set([
   '_init', '_static_init', '_ready', '_process', '_physics_process', '_enter_tree', '_exit_tree', '_notification',
   '_input', '_shortcut_input', '_unhandled_input', '_unhandled_key_input', '_gui_input', '_draw',
   '_integrate_forces', '_get', '_set', '_get_property_list', '_validate_property', '_to_string',
+  '_property_can_revert', '_property_get_revert', '_input_event', '_mouse_enter', '_mouse_exit',
+  '_get_drag_data', '_can_drop_data', '_drop_data', '_has_point', '_make_custom_tooltip',
+  '_get_configuration_warnings',
 ]);
 /**
  * Languages whose static and instance methods override only their own kind:

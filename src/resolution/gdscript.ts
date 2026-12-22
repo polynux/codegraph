@@ -1,7 +1,7 @@
 /** GDScript uses exact script paths and class ownership, never global method-name guesses. */
 import * as path from 'path';
 import type { QueryBuilder } from '../db/queries';
-import type { Node, ReferenceKind } from '../types';
+import type { Node, NodeKind, ReferenceKind } from '../types';
 import type { ResolutionContext, ResolvedRef, UnresolvedRef } from './types';
 
 const SCENE_PATH_PREFIX = '$::';
@@ -36,7 +36,7 @@ function autoloadsIn(config: string): Map<string, string> {
 /**
  * What a script's references read besides its own text and the names they bind
  * to: which Godot files exist, what runs on each scene node, and what each script
- * class is called and extends, its signals, and its typed bindings. `extends
+ * class is called and extends, its signals, its typed bindings and what hides one. `extends
  * "res://base.gd"` waits for a file, `$Panel` and an autoload scene for what is
  * attached where, `Types.save()` for a class_name, `Bus.fired.connect` for a
  * signal, and `preload("uid://…")` for the file that has it. `read` gives a
@@ -49,28 +49,36 @@ export function godotStructureText(
 ): string | null {
   const files = queries.getFilePathsByLanguages(['gdscript', 'godot_resource']);
   if (files.length === 0) return null;
-  const attached = queries.getNodesByKindAndLanguage('component', 'godot_resource')
-    .filter((n) => n.returnType).map((n) => `${n.qualifiedName}=${n.returnType}`);
-  const classes = queries.getNodesByKindAndLanguage('class', 'gdscript')
-    .map((n) => `${n.filePath}|${n.qualifiedName}|${n.isExported ? 'global' : ''}|${n.signature ?? ''}`);
+  const inScript = (kind: NodeKind) => queries.getNodesByKindAndLanguage(kind, 'gdscript');
+  // A node without a script is read only beside one of its name that has one.
+  const components = queries.getNodesByKindAndLanguage('component', 'godot_resource');
+  const scripted = new Set(components.filter((n) => n.returnType).map((n) => n.name));
+  const attached = components.filter((n) => scripted.has(n.name)).map((n) => `${n.qualifiedName}=${n.returnType ?? ''}`);
+  const classNodes = inScript('class');
+  const classes = classNodes.map((n) => `${n.filePath}|${n.qualifiedName}|${n.isExported ? 'global' : ''}|${n.signature ?? ''}`);
   // A signal's use is filed under `emit` or `connect`, so a signal coming or
-  // going wakes nothing by its name; a binding's type is read by what inherits it,
-  // and one without a type still hides the class or autoload of its name.
-  const global = new Set(queries.getNodesByKindAndLanguage('class', 'gdscript').map((n) => n.name));
-  for (const file of files) {
-    if (path.posix.basename(file) !== GODOT_PROJECT_FILE) continue;
-    for (const name of autoloadsIn(read(file) ?? '').keys()) global.add(name);
-  }
-  const members = (['field', 'property', 'constant'] as const)
-    .flatMap((kind) => queries.getNodesByKindAndLanguage(kind, 'gdscript'))
-    .filter((n) => n.returnType || n.decorators?.includes('signal') || global.has(n.name))
-    .map((n) => `${n.kind} ${n.qualifiedName}:${n.returnType ?? n.decorators?.join() ?? ''}`);
+  // going wakes nothing by its name; a binding's type is read by what inherits it.
+  const constants = inScript('constant');
+  const bindings = [...inScript('field'), ...inScript('property'), ...constants];
+  const typeOfBinding = (n: Node): string => n.returnType ?? (n.decorators?.includes('signal') ? n.decorators.join() : '');
   // What a call gives is read by what is called on it. Most methods give a
   // type of the engine's, which nothing in the project is found through.
-  const named = new Set([...queries.getNodesByKindAndLanguage('class', 'gdscript'), ...queries.getNodesByKindAndLanguage('constant', 'gdscript')].map((n) => n.name));
-  const returns = queries.getNodesByKindAndLanguage('method', 'gdscript')
-    .map((n) => `${n.qualifiedName}${/\) (-> .+)$/.exec(n.signature ?? '')?.[1] ?? ''}`)
-    .filter((text) => /-> (.+)$/.exec(text)?.[1]?.match(/\w+/g)?.some((name) => named.has(name)));
+  const named = new Set([...classNodes, ...constants].map((n) => n.name));
+  const methods = inScript('method');
+  const givenBy = (n: Node): string => {
+    const given = /\) -> (.+)$/.exec(n.signature ?? '')?.[1] ?? '';
+    return given.match(/\w+/g)?.some((name) => named.has(name)) ? given : '';
+  };
+  // Every name a type is read under. A member that says no type still counts
+  // when it has one of these: it hides what a base, a class around it or the
+  // project has by that name.
+  const typedNames = new Set([...named, ...bindings.filter(typeOfBinding).map((n) => n.name), ...methods.filter(givenBy).map((n) => n.name)]);
+  for (const file of files) {
+    if (path.posix.basename(file) !== GODOT_PROJECT_FILE) continue;
+    for (const name of autoloadsIn(read(file) ?? '').keys()) typedNames.add(name);
+  }
+  const members = bindings.filter((n) => typedNames.has(n.name)).map((n) => `${n.kind} ${n.qualifiedName}:${typeOfBinding(n)}`);
+  const returns = methods.filter((n) => typedNames.has(n.name)).map((n) => `${n.qualifiedName} -> ${givenBy(n)}`);
   const uids = files.map((file) => `${file}=${uidOf(file, read) ?? ''}`);
   return [...uids.sort(), ...attached.sort(), ...classes.sort(), ...members.sort(), ...returns.sort()].join('\n');
 }

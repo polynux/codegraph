@@ -307,6 +307,34 @@ describe('a sync follows what a type path reads', () => {
     expect(both()).toEqual([['gun.gd:fire'], []]);
   });
 
+  it.each<[string, Record<string, string>, Record<string, string>]>([
+    ['a member of a base that hides a constant around an inner class', {
+      'base.gd': 'class_name Base\nextends Node',
+      'main.gd': 'extends Node\nconst Arm = preload("res://gun.gd")\nclass Inner extends Base:\n\tfunc run():\n\t\tArm.new().fire()',
+    }, { 'base.gd': 'class_name Base\nextends Node\nvar Arm' }],
+    ['a member without a type that hides a typed one of its base', {
+      'grand.gd': 'class_name Grand\nextends Node\nvar weapon: Gun', 'base.gd': 'class_name Base\nextends Grand',
+      'main.gd': 'extends Node\nfunc run(base: Base):\n\tbase.weapon.fire()',
+    }, { 'base.gd': 'class_name Base\nextends Grand\nvar weapon' }],
+    ['a method without a return type that overrides one with it', {
+      'base.gd': 'class_name Base\nextends Shop',
+      'main.gd': 'extends Node\nfunc run(base: Base):\n\tbase.all()[0].fire()',
+    }, { 'base.gd': 'class_name Base\nextends Shop\nfunc all():\n\treturn []' }],
+    ['a node without a script where another scene has one with it', {
+      'one.tscn': '[gd_scene format=3]\n[ext_resource type="Script" path="res://main.gd" id="1"]\n[ext_resource type="Script" path="res://gun.gd" id="2"]\n[node name="One" type="Node"]\nscript = ExtResource("1")\n[node name="Arm" type="Node2D" parent="."]\nscript = ExtResource("2")',
+      'two.tscn': '[gd_scene format=3]\n[ext_resource type="Script" path="res://main.gd" id="1"]\n[node name="Two" type="Node"]\nscript = ExtResource("1")',
+      'main.gd': 'extends Node\nfunc run():\n\t$Arm.fire()',
+    }, { 'two.tscn': '[gd_scene format=3]\n[ext_resource type="Script" path="res://main.gd" id="1"]\n[node name="Two" type="Node"]\nscript = ExtResource("1")\n[node name="Arm" type="Node2D" parent="."]' }],
+  ])('%s', async (_, files, edit) => {
+    const { graph, dir } = await index({ ...GAME, ...files });
+    expect(reached(graph, 'main.gd:run')).toContain('gun.gd:fire');
+    write(dir, edit);
+    await graph.sync();
+    expect(reached(graph, 'main.gd:run')).not.toContain('gun.gd:fire');
+    // And the same as an index that starts from the edited files.
+    expect(reached((await index({ ...GAME, ...files, ...edit })).graph, 'main.gd:run')).toEqual(reached(graph, 'main.gd:run'));
+  });
+
   it('the uid of a scene and of a script', async () => {
     const scene = (uid: string) => `[gd_scene format=3 uid="${uid}"]\n[ext_resource type="Script" path="res://gun.gd" id="1"]\n[node name="Gun" type="Node2D"]\nscript = ExtResource("1")`;
     const { graph, dir } = await index({
